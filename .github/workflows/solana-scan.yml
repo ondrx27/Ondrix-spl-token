@@ -17,26 +17,24 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install Rust toolchain
-        uses: actions-rs/toolchain@v1
+        uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: stable
-          override: true
           components: clippy
 
       - name: Cache cargo registry
-        uses: actions/cache@v3
+        uses: actions/cache@v4
         with:
           path: ~/.cargo/registry
           key: ${{ runner.os }}-cargo-registry-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Cache cargo index
-        uses: actions/cache@v3
+        uses: actions/cache@v4
         with:
           path: ~/.cargo/git
           key: ${{ runner.os }}-cargo-index-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Cache cargo build
-        uses: actions/cache@v3
+        uses: actions/cache@v4
         with:
           path: target
           key: ${{ runner.os }}-cargo-build-target-${{ hashFiles('**/Cargo.lock') }}
@@ -46,44 +44,36 @@ jobs:
 
       - name: Run cargo audit
         run: |
-          cargo audit --json > cargo-audit.json || true
-          cargo audit > cargo-audit.txt || true
-        continue-on-error: true
+          cargo audit --json > cargo-audit.json
+          cargo audit > cargo-audit.txt 2>&1
 
       - name: Run cargo clippy
-        run: |
-          cargo clippy --all-targets --all-features > clippy-output.txt 2>&1 || true
-        continue-on-error: true
+        # -A unexpected_cfgs suppresses a known false-positive from solana-program 1.18.x:
+        # the entrypoint! macro uses cfg(target_os = "solana") and cfg(feature = "custom-heap")
+        # which the Rust 1.80+ unexpected_cfgs lint flags. All other warnings remain errors.
+        run: cargo clippy --all-targets --all-features -- -D warnings -A unexpected_cfgs
 
       - name: Build project
         run: cargo build --release
-        continue-on-error: true
 
       - name: Run tests
-        run: cargo test > test-output.txt 2>&1 || true
-        continue-on-error: true
+        run: cargo test
 
       - name: Upload audit artifacts
         uses: actions/upload-artifact@v4
         if: always()
+        continue-on-error: true
         with:
           name: spl-token-security-reports
           path: |
             cargo-audit.json
             cargo-audit.txt
-            clippy-output.txt
-            test-output.txt
           retention-days: 30
 
-      - name: Display results summary
+      - name: Display audit summary
         if: always()
         run: |
           echo "=== Cargo Audit Summary ==="
           if [ -f cargo-audit.txt ]; then
             head -n 50 cargo-audit.txt
-          fi
-          echo ""
-          echo "=== Clippy Summary ==="
-          if [ -f clippy-output.txt ]; then
-            head -n 50 clippy-output.txt
           fi
