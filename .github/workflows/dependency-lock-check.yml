@@ -24,6 +24,9 @@ jobs:
         with:
           fetch-depth: 2
 
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
       - name: Check if Cargo.toml was modified
         id: check_changes
         run: |
@@ -41,19 +44,24 @@ jobs:
           echo "=== Checking Cargo.toml for exact version locks ==="
           echo ""
 
-          # Check for dependency lines without = prefix in version string
-          # Exclude [package] metadata (name, version, edition) and [lib] section
-          INVALID_DEPS=$(grep -E '^[a-z0-9_-]+ = "' Cargo.toml | grep -v 'name = "' | grep -v 'version = "' | grep -v 'edition = "' | grep -v 'crate-type' | grep -E '= "[^=]' || true)
+          # Use cargo metadata to correctly parse all TOML dependency syntaxes,
+          # including inline-table format: dep = { version = "=x.y.z", features = [...] }
+          # The grep-based approach (SBG-09) only matched simple string syntax and
+          # silently missed inline-table declarations like spl-token.
+          UNPINNED=$(cargo metadata --format-version 1 --no-deps \
+            | jq -r '.packages[0].dependencies[] | select(.req | startswith("=") | not) | "\(.name): \(.req)"')
 
-          if [ -n "$INVALID_DEPS" ]; then
+          if [ -n "$UNPINNED" ]; then
             echo "❌ ERROR: Dependencies must use exact versions with = prefix"
             echo ""
             echo "Found dependencies without exact version lock:"
-            echo "$INVALID_DEPS"
+            echo "$UNPINNED"
             echo ""
             echo "Examples:"
-            echo "  ❌ solana-program = \"1.18.26\"    (WRONG)"
-            echo "  ✅ solana-program = \"=1.18.26\"   (CORRECT)"
+            echo "  ❌ solana-program = \"1.18.26\"                            (WRONG)"
+            echo "  ✅ solana-program = \"=1.18.26\"                           (CORRECT)"
+            echo "  ❌ spl-token = { version = \"4.0.0\", features = [...] }   (WRONG)"
+            echo "  ✅ spl-token = { version = \"=4.0.0\", features = [...] }  (CORRECT)"
             echo ""
             exit 1
           else
@@ -73,7 +81,7 @@ jobs:
           echo "✓ All versions use exact match (= not ^ or ~)"
           echo "✓ Changes approved by security team"
           echo "✓ Run 'cargo audit' after changes"
-          echo "✓ Update .cargo/audit.toml if new advisories"
+          echo "✓ Update .cargo/audit.toml if new advisories are accepted"
           echo "✓ Verify cargo build-sbf still works"
           echo "✓ Document reason for dependency update"
           echo ""
